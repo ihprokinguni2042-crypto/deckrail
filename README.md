@@ -88,6 +88,8 @@ You can also click a row, section or setting. On macOS, `⌥` has to act as Meta
 
 Press `,` to change the name at the top, theme, width, key hints, Git branch display, and the permissions new sessions start with. Collapsed sections still show sessions that need you.
 
+**Desktop notifications** are off by default. On Linux or macOS, press `,` and turn them on to get an alert when another session starts waiting for you or finishes work. Each change sends one notification with the session name, so consider who can see your desktop. The current session stays quiet. Linux uses `notify-send` when installed, and macOS uses `osascript`.
+
 **New session permissions** sets Claude Code's permission mode for sessions you start or resume from deckrail:
 
 | Setting | What happens |

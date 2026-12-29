@@ -29,7 +29,8 @@ THEMES = {
 }
 
 DEFAULTS = {"title": "deckrail", "theme": "default", "permissions": "default", "width": 30,
-            "hints": True, "branch": False, "sections": [], "collapsed": [], "themes": {}}
+            "hints": True, "branch": False, "notifications": False,
+            "sections": [], "collapsed": [], "themes": {}}
 
 
 def default_path():

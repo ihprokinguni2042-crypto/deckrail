@@ -1,6 +1,9 @@
 """The sidebar: a Slack-style list of Claude Code sessions."""
+import html
 import os
 import subprocess
+import sys
+import threading
 import time
 import unicodedata
 
@@ -40,6 +43,21 @@ if tmux.WINDOWS:
     HELP = [(title, [t.replace("⌥", "Alt+") for t in lines]) for title, lines in HELP]
 SETTINGS = [("title", "Name"), ("theme", "Theme"), ("permissions", "New session permissions"),
             ("width", "Width"), ("hints", "Key hints"), ("branch", "Git branch")]
+if sys.platform in ("darwin", "linux"):
+    SETTINGS.append(("notifications", "Desktop notifications"))
+
+
+def notify(name, waiting):
+    """Keep names out of the script and slow or missing helpers out of the refresh loop."""
+    text = ("Waiting for you: " if waiting else "Finished: ") + name.replace("\0", "")
+    if sys.platform == "darwin":
+        script = 'on run argv\ndisplay notification (item 1 of argv) with title "deckrail"\nend run'
+        command = ("osascript", "-e", script, text)
+    elif sys.platform == "linux":
+        command = ("notify-send", "--", "deckrail", html.escape(text, quote=False))
+    else:
+        return
+    threading.Thread(target=tmux.run, args=command, daemon=True).start()
 
 
 def width(s):
@@ -160,6 +178,11 @@ class Deck:
         self.active = next((r["key"] for r in rows if r["active"]), None)
         for r in rows:
             before = self.last.get(r["key"])
+            if self.settings["notifications"] and not r["active"] and before is not None:
+                if r["status"] in NEEDS_YOU and before not in NEEDS_YOU:
+                    notify(r["name"], True)
+                elif before in WORKING and r["status"] in ("idle", "exited"):
+                    notify(r["name"], False)
             if before in WORKING and r["status"] not in WORKING and not r["active"]:
                 self.unread.add(r["key"])
             if (r["active"] or r["status"] in WORKING) and r["key"] not in self.manual_unread:
@@ -294,7 +317,7 @@ class Deck:
             title = self.ask("Name", self.settings["title"])
             if title is not None:
                 self.settings["title"] = title or "deckrail"
-        elif name in ("hints", "branch"):
+        elif name in ("hints", "branch", "notifications"):
             self.settings[name] = not self.settings[name]
         else:
             options = {"theme": list(self.settings.themes()), "permissions": list(PERMISSIONS), "width": WIDTHS}[name]
@@ -310,6 +333,8 @@ class Deck:
         v = self.settings[name]
         if name == "permissions":
             return PERMISSIONS[v][1]
+        if name == "notifications":
+            return "On" if v else "Off"
         if name in ("hints", "branch"):
             return "Shown" if v else "Hidden"
         return str(v).capitalize() if name == "theme" else str(v)
