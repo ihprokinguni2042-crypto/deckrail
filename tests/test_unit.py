@@ -34,6 +34,13 @@ class Text(unittest.TestCase):
         for text in ("日本語テスト", "日本", "a日b本c"):
             self.assertEqual(sidebar.width(sidebar.fit(text, 5)), 5)
 
+    def test_short_wait_times_at_unit_boundaries(self):
+        for elapsed, expected in ((-0.5, "0s"), (0, "0s"), (59.9, "59s"), (60, "1m"),
+                                  (3599, "59m"), (3600, "1h"), (86399, "23h"),
+                                  (86400, "1d"), (1000 * 86400, "999d+")):
+            with self.subTest(elapsed=elapsed):
+                self.assertEqual(sidebar.short_duration(elapsed), expected)
+
     def test_fit_drops_control_characters(self):
         self.assertEqual(sidebar.fit("a\x1b[b\n", 4), "a[b ")
 
@@ -471,6 +478,82 @@ class Rows(unittest.TestCase):
             self.refresh([window("@1", 1, active="1")], [{"pid": 1, "status": "waiting"}])
             self.refresh([window("@1", 1)], [{"pid": 1, "status": "waiting"}])
             notify.assert_not_called()
+
+    def session_lines(self, width=30):
+        self.deck.scr = mock.Mock()
+        self.deck.scr.getmaxyx.return_value = (24, width)
+        with mock.patch.object(self.deck, "c", return_value=0):
+            self.deck.draw()
+        lines = {}
+        for call in self.deck.scr.addstr.call_args_list:
+            y, x, text, _ = call.args
+            row = self.deck.hit.get(y)
+            if isinstance(row, dict) and "name" in row:
+                lines.setdefault(row["key"], {})[x] = text
+        return lines
+
+    def test_wait_duration_grows_without_losing_name_start_or_shortcut(self):
+        windows = [window("@1", 1, label="長いproject name with many characters", active="1"),
+                   window("@2", 2, label="another project")]
+        sessions = [{"pid": 1, "status": "waiting"}, {"pid": 2, "status": "blocked"}]
+        with mock.patch.object(sidebar.time, "monotonic") as clock:
+            clock.return_value = 100
+            self.refresh(windows, sessions)
+            self.assertTrue(self.session_lines()["@1"][3].endswith(" 0s"))
+            clock.return_value = 110
+            self.assertTrue(self.session_lines()["@1"][3].endswith(" 10s"))
+            clock.return_value = 400
+            self.refresh(windows, sessions)
+            rows = self.session_lines()
+            self.assertTrue(rows["@1"][3].startswith("長いproject"))
+            self.assertTrue(rows["@1"][3].endswith(" 5m"))
+            self.assertEqual(sidebar.width(rows["@1"][3]), 23)
+            self.assertEqual(rows["@1"][0], " ! ")
+            self.assertEqual(rows["@1"][26], " 1 ")
+            self.assertTrue(rows["@2"][3].endswith(" 5m"))
+            clock.return_value = 7300
+            self.assertTrue(self.session_lines()["@1"][3].endswith(" 2h"))
+
+    def test_wait_duration_for_external_and_background_sessions_at_narrow_width(self):
+        sessions = [{"pid": 1, "name": "background job", "kind": "background",
+                     "sessionId": "background-1", "status": "waiting"},
+                    {"pid": 2, "name": "long external name", "status": "blocked"}]
+        with mock.patch.object(sidebar.time, "monotonic") as clock:
+            clock.return_value = 100
+            self.refresh([], sessions)
+            clock.return_value += 120
+            rows = self.session_lines(width=20)
+            self.assertTrue(rows["p1"][3].startswith("backgrou"))
+            self.assertTrue(rows["p2"][3].startswith("long ext"))
+            for key in ("p1", "p2"):
+                self.assertTrue(rows[key][3].endswith(" 2m"))
+                self.assertEqual(sidebar.width(rows[key][3]), 13)
+            # For a temporarily undersized terminal, the name takes priority.
+            self.assertTrue(self.session_lines(width=11)["p1"][3].startswith("bac"))
+
+    def test_wait_duration_restarts_when_status_changes_or_session_disappears(self):
+        windows = [window("@1", 1, label="first"), window("@2", 2, label="second")]
+        with mock.patch.object(sidebar.time, "monotonic") as clock:
+            for now, status1, status2, want1, want2 in (
+                    (0, "waiting", "busy", "0s", None),
+                    (60, "waiting", "blocked", "1m", "0s"),
+                    (120, "blocked", "blocked", "0s", "1m"),
+                    (180, "idle", "blocked", None, "2m"),
+                    (240, "waiting", "blocked", "0s", "3m")):
+                clock.return_value = now
+                self.refresh(windows, [{"pid": 1, "status": status1}, {"pid": 2, "status": status2}])
+                for key, name, want in (("@1", "first", want1), ("@2", "second", want2)):
+                    text = self.session_lines()[key][3].rstrip()
+                    if want is None:
+                        self.assertEqual(text, name)
+                    else:
+                        self.assertTrue(text.endswith(" " + want), text)
+            clock.return_value += 60
+            self.refresh(windows[1:], [{"pid": 2, "status": "blocked"}])
+            clock.return_value += 60
+            self.refresh(windows, [{"pid": 1, "status": "waiting"}, {"pid": 2, "status": "blocked"}])
+            self.assertTrue(self.session_lines()["@1"][3].endswith(" 0s"))
+            self.assertTrue(self.session_lines()["@2"][3].endswith(" 5m"))
 
     def test_git_branch_is_optional_and_cached_by_working_directory(self):
         self.deck.settings["branch"] = True

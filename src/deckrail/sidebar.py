@@ -76,6 +76,19 @@ def fit(s, n):
     return s + "…" + " " * (n - 1 - width(s))
 
 
+def short_duration(elapsed):
+    """A compact elapsed time that leaves room for the session name."""
+    seconds = max(0, int(elapsed))
+    if seconds < 60:
+        return "%ds" % seconds
+    if seconds < 3600:
+        return "%dm" % (seconds // 60)
+    if seconds < 86400:
+        return "%dh" % (seconds // 3600)
+    days = seconds // 86400
+    return "%dd" % days if days < 1000 else "999d+"
+
+
 def complete_folder(text):
     """Extend the typed directory path, preserving its spelling and separator style."""
     path = os.path
@@ -128,6 +141,7 @@ class Deck:
         self.unread = set()
         self.manual_unread = set()
         self.last = {}          # key -> previous status
+        self.waiting_since = {} # key -> monotonic time when its current attention status began
         self.branch_cache = {}  # cwd -> (time, branch)
         self.procs = claude.Processes()
         self.msg, self.msg_until = "", 0
@@ -176,6 +190,12 @@ class Deck:
         rows.sort(key=lambda r: self.sections.index(r["section"]))
 
         self.active = next((r["key"] for r in rows if r["active"]), None)
+        now = time.monotonic()
+        self.waiting_since = {
+            r["key"]: (self.waiting_since.get(r["key"], now)
+                       if r["status"] == self.last.get(r["key"]) else now)
+            for r in rows if r["status"] in NEEDS_YOU
+        }
         for r in rows:
             before = self.last.get(r["key"])
             if self.settings["notifications"] and not r["active"] and before is not None:
@@ -631,7 +651,14 @@ class Deck:
                 attr = sa = curses.A_REVERSE
             num = str(val + 1) if val < 9 else " "
             self.put(y, 0, " " + sym + " ", sa)
-            self.put(y, 3, fit(item["name"], w - 7), attr)
+            name_room = w - 7
+            since = self.waiting_since.get(item["key"])
+            elapsed = short_duration(time.monotonic() - since) if since is not None else ""
+            if elapsed and name_room > len(elapsed) + 2:
+                name = fit(item["name"], name_room - len(elapsed) - 1) + " " + elapsed
+            else:
+                name = fit(item["name"], name_room)
+            self.put(y, 3, name, attr)
             self.put(y, w - 4, " " + num + " ", attr if item["active"] or attr == curses.A_REVERSE else self.c(1))
         base = h - len(help_rows)
         if time.time() < self.msg_until:
