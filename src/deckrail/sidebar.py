@@ -355,6 +355,10 @@ class Deck:
         h, w = self.scr.getmaxyx()
         self.put(0, 0, fit(" Settings", w - 1), self.c(7) | curses.A_BOLD)
         y = 2
+        note = PERMISSIONS[self.settings["permissions"]][2]
+        # Reserve the bottom two rows for shortcuts. Only space out settings if they all fit.
+        needed = 2 * len(SETTINGS) + bool(note)
+        gap = 1 if needed + len(SETTINGS) - 1 <= h - y - 2 else 0
         for n, (name, label) in enumerate(SETTINGS):
             on = n == self.editing
             self.put(y, 0, fit(" " + label, w - 1), self.c(1))
@@ -362,11 +366,11 @@ class Deck:
                      self.c(5) | curses.A_BOLD if on else self.c(6))
             self.hit[y] = self.hit[y + 1] = {"setting": n}
             y += 2
-            if name == "permissions" and PERMISSIONS[self.settings[name]][2]:
+            if name == "permissions" and note:
                 risky = self.settings[name] == "never-ask"
-                self.put(y, 0, fit("   " + PERMISSIONS[self.settings[name]][2], w - 1), self.c(2 if risky else 1))
+                self.put(y, 0, fit("   " + note, w - 1), self.c(2 if risky else 1))
                 y += 1
-            y += 1
+            y += gap
         self.put(h - 2, 0, fit(" ↑↓ choose  ←→ change", w - 1), self.c(1))
         self.put(h - 1, 0, fit(" esc done", w - 1), self.c(1))
 

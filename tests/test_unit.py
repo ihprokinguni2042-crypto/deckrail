@@ -338,6 +338,21 @@ class Rows(unittest.TestCase):
             self.deck.draw()
         return [call.args[2].strip() for call in self.deck.scr.addstr.call_args_list]
 
+    def test_settings_values_fit_above_the_shortcuts_with_a_permission_note(self):
+        self.deck.settings["permissions"] = "auto"
+        self.deck.editing = len(sidebar.SETTINGS) - 1
+        self.deck.scr = mock.Mock()
+        self.deck.scr.getmaxyx.return_value = (24, 50)
+        with mock.patch.object(self.deck, "c", return_value=0):
+            self.deck.draw()
+        # Only the last write to each row is visible.
+        lines = {call.args[0]: call.args[2].strip() for call in self.deck.scr.addstr.call_args_list}
+        for name, label in sidebar.SETTINGS:
+            row = next(y for y, text in lines.items() if text == label)
+            self.assertIn(self.deck.value(name), lines[row + 1])
+        self.assertIn("choose", lines[22])
+        self.assertIn("esc done", lines[23])
+
     def test_help_fits_small_sidebar_without_hints(self):
         self.deck.settings["hints"] = False
         self.deck.key("?")
